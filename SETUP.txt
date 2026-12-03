@@ -1,0 +1,669 @@
+==============================================================================
+            ESP32 VEHICLE ROLLOVER ALERT SYSTEM - DETAILED SETUP GUIDE
+==============================================================================
+
+This guide takes you from an empty desk to a working rollover alert that
+sends Telegram messages. Follow the parts in order. Each step says what you
+should see before you move on.
+
+IMPORTANT
+  * This is a hobby / educational project, not a certified safety device.
+  * The code has not been tested on real hardware by the author of these
+    changes. Complete PART 9 (Testing) yourself before relying on it.
+  * Never stage a real vehicle rollover to test it.
+
+
+------------------------------------------------------------------------------
+CONTENTS
+------------------------------------------------------------------------------
+  PART 1   What you need
+  PART 2   Understand the files
+  PART 3   Wire the sensor
+  PART 4   Install the Arduino IDE and ESP32 support
+  PART 5   Create your Telegram bot and find your chat ID
+  PART 6   Create secrets.h
+  PART 7   Compile and upload
+  PART 8   Check the Serial Monitor and set sensor polarity
+  PART 9   Bench testing
+  PART 10  Installing in the vehicle
+  PART 11  Publishing to GitHub safely
+  PART 12  Troubleshooting
+  PART 13  Settings you can change
+  PART 14  Limitations and security reminders
+
+
+==============================================================================
+PART 1 - WHAT YOU NEED
+==============================================================================
+
+1.1 Hardware
+------------
+  [ ] 1 x ESP32 DevKit V1 board (ESP-WROOM-32, 30-pin or 38-pin)
+  [ ] 1 x Ball tilt sensor, ONE of these:
+        (a) a bare 2-pin ball switch (for example SW-520D), or
+        (b) a 3-pin ball tilt module with pins marked VCC, GND and S/DO/OUT
+  [ ] Jumper wires (2 for a bare switch, 3 for a module)
+  [ ] 1 x USB DATA cable for your board (Micro-USB or USB-C).
+        Charge-only cables will NOT work for uploading.
+  [ ] For the vehicle: a 5 V USB car adapter to power the ESP32
+  [ ] A 2.4 GHz Wi-Fi network with internet access, for example a phone
+      hotspot or in-vehicle router. The ESP32 cannot use 5 GHz Wi-Fi.
+
+  You do NOT need: a buzzer, an LED, a breadboard, or an external resistor.
+
+1.2 Software and accounts
+-------------------------
+  [ ] A computer running Windows, macOS or Linux
+  [ ] Arduino IDE 2.x (free)
+  [ ] A Telegram account on your phone
+  [ ] (Optional) A GitHub account, if you want to publish the project
+
+
+==============================================================================
+PART 2 - UNDERSTAND THE FILES
+==============================================================================
+
+  rollover_alert.ino   The program that runs on the ESP32.
+  secrets.example.h    A TEMPLATE for your passwords. Contains placeholders.
+  secrets.h            YOUR real passwords. You create this in PART 6.
+                       It must never be shared or uploaded to GitHub.
+  .gitignore           Tells Git to ignore secrets.h.
+  README.md            Project overview for GitHub.
+  SETUP.txt            This file.
+
+Arduino IDE rule: the .ino file must be inside a folder with exactly the same
+name. Arrange the files like this:
+
+  rollover_alert/
+      rollover_alert.ino
+      secrets.example.h
+      secrets.h            <- created in PART 6
+      .gitignore
+      README.md
+      SETUP.txt
+
+Tip: on Windows, files starting with a dot (.gitignore) can be hidden. In
+File Explorer, turn on View > Show > Hidden items.
+
+
+==============================================================================
+PART 3 - WIRE THE SENSOR
+==============================================================================
+
+Unplug the ESP32 from USB before you change any wiring.
+
+The sensor signal goes to GPIO 4. On most DevKit V1 boards this pin is
+printed as "D4" or "G4". Check the labels printed on YOUR board; pin
+positions differ between the 30-pin and 38-pin versions.
+
+3.1 Option A - Bare 2-pin ball switch
+-------------------------------------
+
+    Ball switch                ESP32 DevKit V1
+    -----------                ---------------
+    Leg 1  -----------------   GPIO 4  (D4)
+    Leg 2  -----------------   GND
+
+  * A ball switch has no polarity: either leg can go to GPIO 4.
+  * No resistor is needed. The code turns on the ESP32's internal pull-up
+    resistor (INPUT_PULLUP).
+
+3.2 Option B - 3-pin ball tilt module
+-------------------------------------
+
+    Module pin                 ESP32 DevKit V1
+    ----------                 ---------------
+    VCC  (+)  --------------   3V3
+    GND  (-)  --------------   GND
+    S / DO / OUT  ----------   GPIO 4  (D4)
+
+  WARNING: Connect VCC to 3V3, NOT to 5V or VIN. ESP32 pins are 3.3 V only.
+           A module powered from 5 V may put 5 V on GPIO 4 and damage it.
+
+  Pin names differ between modules. Read the labels printed on yours.
+
+3.3 Wiring check
+----------------
+  [ ] Signal wire is on GPIO 4 (not GPIO 2, 5, 12 or 15)
+  [ ] Ground wire is on a GND pin
+  [ ] (Module only) VCC is on 3V3
+  [ ] No bare wires are touching each other
+
+
+==============================================================================
+PART 4 - INSTALL THE ARDUINO IDE AND ESP32 SUPPORT
+==============================================================================
+
+4.1 Install Arduino IDE
+-----------------------
+  1. Go to https://www.arduino.cc/en/software
+  2. Download Arduino IDE 2.x for your operating system and install it.
+  3. Open the Arduino IDE.
+
+4.2 Add the ESP32 board package
+-------------------------------
+  1. Open File > Preferences
+     (macOS: Arduino IDE > Settings).
+  2. Find "Additional boards manager URLs" and paste:
+
+       https://espressif.github.io/arduino-esp32/package_esp32_index.json
+
+     If the box already has a URL, separate them with a comma.
+  3. Click OK.
+  4. Open Tools > Board > Boards Manager.
+  5. Search for:  esp32
+  6. Find "esp32 by Espressif Systems" and click INSTALL.
+     The download is large and can take several minutes.
+
+  You do NOT need to install any extra libraries. WiFi, WiFiClientSecure and
+  HTTPClient come with the ESP32 package.
+
+4.3 Install the USB driver (only if needed)
+-------------------------------------------
+  1. Plug the ESP32 into your computer with the USB data cable.
+  2. Open Tools > Port in the Arduino IDE.
+  3. If a new port appears, skip to PART 5.
+  4. If nothing appears, look at the small chip near the USB connector on
+     your board:
+        "CP2102" or "CP2104"  -> install the Silicon Labs CP210x driver
+        "CH340" or "CH9102"   -> install the WCH CH340/CH34x driver
+     Download the driver from the chip maker's official website, install it,
+     restart the Arduino IDE, and check Tools > Port again.
+  5. Still nothing? Try a different USB cable. A charge-only cable is the
+     most common cause.
+
+  Linux users: if you get "permission denied" on /dev/ttyUSB0, add yourself to
+  the dialout group and log out and back in:
+       sudo usermod -a -G dialout $USER
+
+
+==============================================================================
+PART 5 - CREATE YOUR TELEGRAM BOT AND FIND YOUR CHAT ID
+==============================================================================
+
+5.1 Create the bot
+------------------
+  1. Open Telegram and search for:  @BotFather
+     (official, with a blue verified tick)
+  2. Tap Start, then send:  /newbot
+  3. Enter a display name, for example:  Van Rollover Alert
+  4. Enter a username ending in "bot", for example:  my_van_rollover_bot
+  5. BotFather replies with a TOKEN that looks like:
+
+       123456789:ABCdefGhIJKlmNoPQRstuVWxyz
+
+     Copy it. Treat it like a password.
+
+5.2 Start a chat with your bot (required)
+-----------------------------------------
+  1. Tap the link BotFather gives you (t.me/your_bot_name), or search for
+     your bot's username.
+  2. Press START (or send /start).
+
+  Telegram bots cannot send you messages until you do this. If you skip it,
+  the ESP32 gets an HTTP 403 error.
+
+5.3 Find your chat ID
+---------------------
+  1. Send any message to your bot, for example:  hello
+  2. In a web browser, open this address, replacing <TOKEN> with your token:
+
+       https://api.telegram.org/bot<TOKEN>/getUpdates
+
+  3. Look for a section like this:
+
+       "chat":{"id":987654321,"first_name":"..."
+
+     The number after "id": is your CHAT ID (987654321 here).
+
+  If the page shows {"ok":true,"result":[]}, send another message to the bot
+  and refresh the page.
+
+  For a group chat:
+    * Add the bot to the group.
+    * Send a message in the group.
+    * Open the getUpdates page again. Group IDs start with a minus sign, for
+      example  -1001234567890. Include the minus sign.
+
+5.4 Optional quick test
+-----------------------
+  Paste this into a browser (replace <TOKEN> and <CHAT_ID>):
+
+    https://api.telegram.org/bot<TOKEN>/sendMessage?chat_id=<CHAT_ID>&text=test
+
+  If "test" arrives in Telegram, your token and chat ID are correct.
+
+
+==============================================================================
+PART 6 - CREATE secrets.h
+==============================================================================
+
+  1. In the rollover_alert folder, make a COPY of secrets.example.h.
+  2. Rename the copy to exactly:  secrets.h
+     (Windows: make sure it is not "secrets.h.txt". Turn on
+      View > Show > File name extensions to check.)
+  3. Open secrets.h in the Arduino IDE (it shows as a tab) or any text editor.
+  4. Replace the four placeholders. Keep the quotation marks:
+
+       #define WIFI_SSID          "MyHotspot"
+       #define WIFI_PASSWORD      "my-wifi-password"
+       #define TELEGRAM_BOT_TOKEN "123456789:ABCdefGhIJKlmNoPQRstuVWxyz"
+       #define TELEGRAM_CHAT_ID   "987654321"
+
+  5. Save the file.
+
+  Rules:
+    * The Wi-Fi name and password are case-sensitive.
+    * Use a 2.4 GHz network. On phone hotspots, turn on "maximise
+      compatibility" or choose the 2.4 GHz band if your phone offers it.
+    * Keep the #define format. The sketch checks for these four names and
+      stops with a clear error if any is missing.
+
+  Optional: open rollover_alert.ino and change
+       const char* const DEVICE_NAME = "Vehicle 1";
+  to a name you will recognise, for example "Delivery Van 3". It appears in
+  every Telegram message.
+
+
+==============================================================================
+PART 7 - COMPILE AND UPLOAD
+==============================================================================
+
+  1. In Arduino IDE: File > Open > rollover_alert/rollover_alert.ino
+     You should see tabs for rollover_alert.ino and secrets.h.
+  2. Tools > Board > esp32 > "ESP32 Dev Module"
+     ("DOIT ESP32 DEVKIT V1" also works if it is listed.)
+  3. Tools > Port > select your board's port
+       Windows: COM3, COM4, ...
+       macOS:   /dev/cu.usbserial-... or /dev/cu.SLAB_USBtoUART
+       Linux:   /dev/ttyUSB0 or /dev/ttyACM0
+  4. Leave the other Tools settings at their defaults.
+  5. Click VERIFY (the check mark). Wait for "Done compiling".
+  6. Click UPLOAD (the right arrow).
+  7. If the output stops at "Connecting........_____":
+       * Press and HOLD the BOOT button on the ESP32.
+       * Release it when you see "Writing at 0x..." percentages.
+  8. Wait for "Hard resetting via RTS pin...". The upload is finished.
+
+
+==============================================================================
+PART 8 - CHECK THE SERIAL MONITOR AND SET SENSOR POLARITY
+==============================================================================
+
+8.1 Open the Serial Monitor
+---------------------------
+  1. Tools > Serial Monitor
+  2. Set the baud rate (drop-down, bottom right) to:  115200
+  3. Press the EN (or RST) button on the ESP32 to restart it.
+
+  You should see something like:
+
+    === ESP32 Vehicle Rollover Alert System ===
+    [SENSOR] Initial reading: UPRIGHT (pin = LOW)
+    [WIFI] Connecting...
+    [WIFI] Connected. IP: 192.168.43.120
+
+  Garbled characters?  Check that the baud rate is 115200.
+  No "Connected"?      See PART 12, "Wi-Fi never connects".
+
+8.2 Understand active HIGH / LOW
+--------------------------------
+  The code uses the internal pull-up resistor on GPIO 4:
+
+    * Nothing pulling the pin down  -> it reads HIGH
+    * Pin connected to GND          -> it reads LOW
+
+  For a bare 2-pin ball switch wired to GND:
+
+      Switch state                      Pin reads
+      --------------------------------  ---------
+      Closed (ball on the contacts)     LOW
+      Open   (ball rolled away)         HIGH
+
+  Most ball switches are CLOSED when upright and OPEN when upside down, so
+  the default setting in rollover_alert.ino is:
+
+      constexpr int FLIPPED_STATE = HIGH;
+
+  A 3-pin module sets the pin level itself. Some modules output HIGH when
+  tilted and some output LOW, so you must check yours.
+
+8.3 Set the correct polarity
+----------------------------
+  1. Hold the sensor in its NORMAL (upright) orientation.
+     The Serial Monitor should say UPRIGHT.
+  2. Turn the sensor UPSIDE DOWN.
+     After a moment it should print:
+        [SENSOR] Debounced reading: FLIPPED (pin = HIGH)
+  3. If it is the other way round (FLIPPED when upright):
+       * Open rollover_alert.ino
+       * Change   constexpr int FLIPPED_STATE = HIGH;
+         to       constexpr int FLIPPED_STATE = LOW;
+       * Upload again and repeat this check.
+  4. If the reading never changes when you tilt it, check your wiring
+     (PART 3) and see PART 12, "Sensor reading never changes".
+
+
+==============================================================================
+PART 9 - BENCH TESTING
+==============================================================================
+
+Keep the Serial Monitor open and Telegram open on your phone. Tick each test
+when it passes.
+
+  [ ] TEST 1 - Short tilt is ignored
+      Turn the sensor upside down for about 1 second, then upright.
+      Expect: "[STATE] Tilt was too short - ignored (bump or vibration)."
+      Expect: NO Telegram message.
+
+  [ ] TEST 2 - Shake / tap is ignored
+      Tap and shake the sensor while it is upright.
+      Expect: no "Rollover confirmed".
+
+  [ ] TEST 3 - Rollover alert
+      Turn it upside down and hold for more than 2 seconds.
+      Expect: "[ALERT] Rollover confirmed!" then "[TELEGRAM] Message sent."
+      Expect Telegram: "ALERT: Vehicle rollover detected!"
+
+  [ ] TEST 4 - No duplicate alerts
+      Keep it upside down for 30 seconds.
+      Expect: no second rollover message.
+
+  [ ] TEST 5 - Brief upright during rollover
+      While flipped, turn it upright for about 1 second, then flip it back.
+      Expect: "Upright was too short - still flipped."
+      Expect: no recovery message and no new rollover message.
+
+  [ ] TEST 6 - Recovery message
+      Turn it upright and hold for more than 3 seconds.
+      Expect: "[ALERT] Recovery confirmed." then "[TELEGRAM] Message sent."
+      Expect Telegram: "RECOVERED: Vehicle is upright again."
+
+  [ ] TEST 7 - Wi-Fi outage and retry
+      a. Turn off your hotspot or router.
+      b. Flip the sensor for more than 2 seconds, then upright for more
+         than 3 seconds.
+         Expect: both events "queued"; "[WIFI] Not connected. Retrying..."
+         repeats every 15 seconds.
+      c. Turn the Wi-Fi back on.
+         Expect: reconnects, then sends the rollover message and the
+         recovery message in that order. If more than 60 seconds passed,
+         each message includes "Delivered late because of a network
+         problem".
+
+  [ ] TEST 8 - Wrong credentials are handled safely
+      a. Change TELEGRAM_CHAT_ID in secrets.h to a wrong number and upload.
+      b. Flip the sensor for more than 2 seconds.
+         Expect: an HTTP 400 error, a hint to check your token and chat ID,
+         and "Will retry in 300 s". The sensor keeps working.
+      c. Put the correct chat ID back and upload again.
+
+  [ ] TEST 9 - Power-on while flipped
+      Hold the sensor upside down and press EN/RST.
+      Expect: a rollover alert about 2 seconds after Wi-Fi connects.
+
+
+==============================================================================
+PART 10 - INSTALLING IN THE VEHICLE
+==============================================================================
+
+10.1 Mounting the sensor
+------------------------
+  * Mount the sensor FIRMLY to a solid part of the vehicle body, so it
+    cannot move or rotate on its own.
+  * Orient it so that the vehicle's normal position reads UPRIGHT. Check
+    this with a laptop and the Serial Monitor after mounting.
+  * Keep it away from strong vibration sources where possible.
+  * A ball switch only senses "tipped past some angle", so a vehicle lying
+    on its side may or may not trigger it, depending on how the switch is
+    mounted. Check this on the bench by tilting the sensor 90 degrees in
+    each direction.
+
+10.2 Power
+----------
+  * Power the ESP32 from a 5 V USB car adapter through its USB port.
+  * Choose a power point that stays on while you want monitoring (some only
+    work with the ignition on).
+  * Route the cable so it cannot be pinched or pulled.
+  * Consider a small USB power bank as backup, because vehicle power may be
+    lost in a crash.
+
+10.3 Internet
+-------------
+  * The ESP32 needs a 2.4 GHz Wi-Fi network with internet inside or near
+    the vehicle, for example a phone hotspot left on or an in-vehicle router.
+  * If you change the hotspot name or password, update secrets.h and upload
+    again.
+
+10.4 Enclosure
+--------------
+  * Put the ESP32 in a non-metal enclosure. Metal blocks Wi-Fi.
+  * Make sure no exposed pins can touch metal parts of the vehicle.
+
+10.5 Drive test
+---------------
+  Drive normally over bumps, speed breakers and corners, with a PASSENGER
+  watching the Serial Monitor on a laptop (never the driver). Confirm there
+  are no false rollover alerts. Never stage a real rollover.
+
+
+==============================================================================
+PART 11 - PUBLISHING TO GITHUB SAFELY
+==============================================================================
+
+  1. Confirm .gitignore is in the rollover_alert folder and contains the line:
+        secrets.h
+  2. In a terminal, inside the rollover_alert folder:
+
+        git init
+        git add .
+        git status
+
+  3. CHECK the git status output: secrets.h must NOT be listed.
+     secrets.example.h SHOULD be listed.
+  4. Commit and push:
+
+        git commit -m "Initial commit: ESP32 rollover alert"
+        git branch -M main
+        git remote add origin https://github.com/<your-username>/<repo>.git
+        git push -u origin main
+
+  5. Open the repository on GitHub and confirm secrets.h is not there.
+
+  IF YOU ACCIDENTALLY PUBLISH YOUR TOKEN:
+    * In Telegram, send /revoke to @BotFather and pick your bot. This makes
+      the old token useless.
+    * Put the new token in secrets.h and upload again.
+    * Deleting the file from GitHub is NOT enough; the token stays in the
+      Git history.
+    * Change your Wi-Fi password too if it was in the file.
+
+
+==============================================================================
+PART 12 - TROUBLESHOOTING
+==============================================================================
+
+PROBLEM: "#error secrets.h must #define WIFI_SSID ..." when compiling
+  -> secrets.h is missing, misnamed (e.g. secrets.h.txt), or not in the
+     rollover_alert folder.
+  -> One of the four #define lines is missing or misspelled.
+  -> You used "const char* WIFI_SSID = ..." instead of #define. Copy the
+     format from secrets.example.h.
+
+PROBLEM: "secrets.h: No such file or directory"
+  -> Same causes as above. Close and reopen the sketch after creating it.
+
+PROBLEM: No port in Tools > Port
+  -> Use a USB DATA cable (try another cable).
+  -> Install the CP210x or CH340 driver (PART 4.3).
+  -> Try another USB port on the computer.
+
+PROBLEM: Upload stuck at "Connecting........_____"
+  -> Hold the BOOT button until writing starts.
+  -> Close other programs using the port (other Serial Monitors).
+
+PROBLEM: Garbled text in Serial Monitor
+  -> Set the baud rate to 115200.
+
+PROBLEM: Wi-Fi never connects ("Not connected. Retrying..." repeats)
+  -> Check SSID and password spelling and capital letters.
+  -> Make sure the network is 2.4 GHz.
+  -> Move the ESP32 closer to the hotspot or router.
+  -> Check that the hotspot is actually switched on.
+
+PROBLEM: "[TELEGRAM] HTTP 401"
+  -> Bot token is wrong. Copy it again from @BotFather.
+
+PROBLEM: "[TELEGRAM] HTTP 400" with "chat not found"
+  -> Chat ID is wrong. Repeat PART 5.3. Group IDs need the minus sign.
+
+PROBLEM: "[TELEGRAM] HTTP 403" with "bot was blocked" or "can't initiate"
+  -> Open the bot in Telegram and press START. Unblock it if you blocked it.
+
+PROBLEM: "[TELEGRAM] HTTP 404"
+  -> The token is badly formatted (missing part, extra space or quote).
+
+PROBLEM: "[TELEGRAM] HTTP 429"
+  -> Too many messages. The sketch waits the time Telegram asks for and
+     retries automatically. No action needed.
+
+PROBLEM: "[TELEGRAM] Request failed: connection refused" or "read Timeout"
+  -> The Wi-Fi network has no internet access, or blocks Telegram. Test the
+     hotspot with a phone. Some office or school networks block Telegram.
+
+PROBLEM: Sensor reading never changes
+  -> Check the signal wire is on GPIO 4, and GND is connected.
+  -> Module: check VCC is on 3V3.
+  -> The ball switch may be faulty. Shake it: you should hear the ball move.
+
+PROBLEM: Alerts fire when upright and recovery fires when flipped
+  -> Polarity is reversed. Change FLIPPED_STATE (PART 8.3).
+
+PROBLEM: False rollover alerts while driving
+  -> Mount the sensor more firmly, or at a better angle.
+  -> Increase FLIP_CONFIRM_MS (PART 13). Note that this makes real alerts
+     slower and moves away from the 2-second requirement.
+
+
+==============================================================================
+PART 13 - SETTINGS YOU CAN CHANGE
+==============================================================================
+
+All of these are near the top of rollover_alert.ino. Values are in
+milliseconds (1000 ms = 1 second).
+
+  Setting                     Default   Meaning
+  --------------------------  --------  ---------------------------------------
+  TILT_SENSOR_PIN             4         GPIO the sensor signal is wired to
+  FLIPPED_STATE               HIGH      Pin level that means "flipped"
+  DEVICE_NAME                 Vehicle 1 Name shown in Telegram messages
+  RAW_DEBOUNCE_MS             50        Pin must be stable this long
+  FLIP_CONFIRM_MS             2000      Flipped this long = rollover
+  RECOVERY_CONFIRM_MS         3000      Upright this long = recovered
+  WIFI_RETRY_INTERVAL_MS      15000     Time between Wi-Fi reconnect attempts
+  HTTP_TIMEOUT_MS             10000     Max time for one Telegram request
+  TELEGRAM_RETRY_MIN_MS       5000      First retry delay after a failure
+  TELEGRAM_RETRY_MAX_MS       60000     Longest retry delay
+  TELEGRAM_CONFIG_ERROR_RETRY_MS 300000 Retry delay for wrong token / chat ID
+
+  After changing any value, click UPLOAD again.
+
+
+==============================================================================
+PART 14 - LIMITATIONS AND SECURITY REMINDERS
+==============================================================================
+
+Limitations
+  * A ball switch is a simple on/off tilt sensor. It cannot measure the
+    exact angle. Strong vibration or steep slopes might cause false alerts;
+    some rollover positions might not trigger it.
+  * Alerts need Wi-Fi with internet. No Wi-Fi = no Telegram message until
+    it returns.
+  * No GPS: messages do not include the vehicle's location.
+  * If power is lost, the ESP32 stops, and any unsent messages are lost.
+  * Up to 6 unsent messages are stored. During a very long outage the
+    oldest is dropped.
+  * While a Telegram message is being sent (up to 10 seconds), the sensor
+    is not being read.
+  * Message times are device uptime since power-on, not clock time.
+
+Security
+  * The sketch uses client.setInsecure(): the connection is encrypted, but
+    the ESP32 does not verify Telegram's certificate. On an untrusted
+    network, an attacker could intercept your bot token. For stronger
+    security, use client.setCACert() with Telegram's root certificate.
+  * Never share or publish secrets.h.
+  * Credentials are stored in plain text in the ESP32's memory. Anyone with
+    physical access to the board could read them.
+  * Anyone with your bot token can control your bot. Revoke it with
+    @BotFather (/revoke) if it is ever exposed.
+
+
+==============================================================================
+PART 15 - AI IMAGE PROMPTS (GEMINI) FOR PROJECT DIAGRAMS
+==============================================================================
+
+Paste each prompt into Gemini (or another AI image generator) to create
+pictures for your README, report or presentation.
+
+WARNING: AI image tools often draw wrong pin labels, extra wires or
+misspelled text. Always compare the generated circuit image with the wiring
+tables in PART 3. If it does not match exactly, regenerate it or fix it in an
+editor. For an exact circuit, a tool like Fritzing or KiCad is more reliable.
+
+15.1 Prompt 1 - Circuit diagram (3-pin ball tilt module)
+--------------------------------------------------------
+Create a clean, accurate electronics wiring diagram on a plain white
+background, in the style of a Fritzing breadboard illustration, with a
+top-down view. Show an ESP32 DevKit V1 development board (a blue board with
+a silver ESP-WROOM-32 module, a USB port at one end and two rows of header
+pins) on the left. On the right, show a small 3-pin ball tilt sensor module
+(a small PCB with a cylindrical ball tilt switch on it and three header pins
+labelled "VCC", "GND" and "S"). Draw exactly three wires and nothing else:
+a red wire from the module's VCC pin to the ESP32 pin clearly labelled
+"3V3", a black wire from the module's GND pin to the ESP32 pin clearly
+labelled "GND", and a yellow wire from the module's S pin to the ESP32 pin
+clearly labelled "GPIO 4 (D4)". The red wire must NOT go to the 5V or VIN
+pin. Do not draw any resistors, LEDs, buzzers, batteries or breadboard. Add
+a USB cable going from the ESP32's USB port to a small label reading
+"5V USB power". Add the title "ESP32 Vehicle Rollover Alert - Circuit
+Diagram" at the top. Add a small legend box: "Red = 3.3V power (3V3)",
+"Black = Ground (GND)", "Yellow = Signal (GPIO 4)", and a warning note:
+"Power the module from 3V3, not 5V". Use crisp, readable, correctly spelled
+labels, flat vector style, high resolution, 16:9 landscape.
+
+  Your module's signal pin may be printed as S, DO or OUT. If so, change
+  "S" in the prompt to match the label on your module.
+
+15.2 Prompt 2 - Overall block diagram (cyber style)
+---------------------------------------------------
+Create a futuristic cyberpunk-style system block diagram on a dark navy-black
+background with a subtle glowing circuit-board grid texture. Use neon cyan,
+electric blue and magenta glowing outlines, holographic HUD-style rounded
+rectangle blocks, and glowing animated-looking data-flow arrows. Arrange
+these blocks from left to right, connected by glowing arrows in this exact
+order:
+
+  1. "Ball Tilt Sensor" (small sensor icon), with an arrow labelled "GPIO 4"
+     pointing to:
+  2. "ESP32 DevKit V1" (the largest central block, with a microchip icon).
+     Inside it, show three small stacked sub-panels labelled
+     "Debounce (50 ms)", "Rollover / Recovery Logic (2 s / 3 s)" and
+     "Retry Queue", with an arrow pointing to:
+  3. "Wi-Fi (2.4 GHz)" (a Wi-Fi signal icon), with an arrow pointing to:
+  4. "Internet / HTTPS" (a glowing globe icon), with an arrow pointing to:
+  5. "Telegram Bot API" (a generic cloud server icon), with an arrow
+     pointing to:
+  6. "User's Smartphone" (a phone showing two notification bubbles reading
+     "ALERT: Rollover detected" and "RECOVERED: Vehicle upright").
+
+Below the ESP32 block, add a block labelled "5V USB Car Power Supply" with a
+glowing arrow pointing up into the ESP32. In the background, show a faint
+wireframe silhouette of a car tilted on its side. Title at the top in a
+glowing futuristic font: "ESP32 VEHICLE ROLLOVER ALERT SYSTEM". All text
+must be sharp, readable and correctly spelled. Do not use any real company
+logos. High detail, 16:9 landscape, 4K.
+
+==============================================================================
+                                 END OF GUIDE
+==============================================================================
